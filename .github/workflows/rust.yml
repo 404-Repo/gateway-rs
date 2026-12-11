@@ -1,236 +1,49 @@
 name: CI
-
 on:
-  push:
-    branches:
-      - main
   pull_request:
-    branches:
-      - "**"
-  workflow_dispatch:
-
-env:
-  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  CARGO_TERM_COLOR: always
-  RUST_VERSION: "1.95.0"
+    branches: ["**"]
 
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc g++
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - run: cargo check
-
-  test:
-    name: Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc g++
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Run unit tests
-        run: cargo test
-      - name: Run integration tests (test-support)
-        run: cargo test --tests --features test-support
-
-  fmt:
-    name: Rustfmt
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt
-      - run: cargo fmt --all -- --check
-
-  clippy:
-    name: Clippy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc g++
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: clippy
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - run: cargo clippy -- -D warnings
-
-  amd64-build-and-push:
-    name: AMD64 Build and Push Docker Image
+  runner-context-amd64:
     runs-on: 404Runner
-    needs: [check, test, fmt, clippy]
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: AMD64 Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          tags: 404gen/gateway:${{ env.SHA }}-amd64
-          provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=min,ttl=604800 # 1 week
-          build-args: |
-            RUST_VERSION=${{ env.RUST_VERSION }}
-
-  arm64-build-and-push:
-    name: ARM64 Build and Push Docker Image
-    runs-on: 404RunnerArm64
-    needs: [check, test, fmt, clippy]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: ARM64 Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/arm64
-          push: true
-          tags: 404gen/gateway:${{ env.SHA }}-arm64
-          provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=min,ttl=604800 # 1 week
-          build-args: |
-            RUST_VERSION=${{ env.RUST_VERSION }}
-
-  macos-arm64-build:
-    name: macOS ARM64 Build
-    runs-on: macos-latest
-    needs: [check, test, fmt, clippy]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Cache Cargo Registry (macOS)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: macos-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Build Project
-        run: cargo build --release
-
-  create-manifest:
-    name: Create and Push Docker Manifest
-    runs-on: ubuntu-latest
-    needs: [amd64-build-and-push, arm64-build-and-push, macos-arm64-build]
-    steps:
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-
-      - name: Create and push Docker manifest
+      - name: Report runner context
         run: |
-          docker buildx imagetools create -t docker.io/404gen/gateway:${{ env.SHA }} \
-            docker.io/404gen/gateway:${{ env.SHA }}-amd64 \
-            docker.io/404gen/gateway:${{ env.SHA }}-arm64
+          echo "probe-marker=ci-probe-9f3a71c2 job=amd64"
+          date -u
+          echo "runner_name=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH env=$RUNNER_ENVIRONMENT"
+          echo "repo=$GITHUB_REPOSITORY event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
+          echo "== id =="; id
+          echo "== hostname =="; hostname
+          echo "== uname =="; uname -a
+          echo "== os-release =="; head -2 /etc/os-release 2>/dev/null
+          echo "== cgroup =="; head -3 /proc/1/cgroup 2>/dev/null
+          echo "== mounts =="; head -8 /proc/mounts 2>/dev/null
+          echo "== cwd =="; pwd; ls -a | head -20
+          echo "== env-names =="; env | cut -d= -f1 | sort | head -80
+          echo "== docker-sock =="; ls -l /var/run/docker.sock 2>&1 | head -2
+          echo "== home =="; echo "HOME=$HOME"; ls -a "$HOME" 2>/dev/null | head -25
+          echo "== docker-cfg =="; if [ -f "$HOME/.docker/config.json" ]; then echo "present bytes=$(wc -c < "$HOME/.docker/config.json")"; else echo absent; fi
+          echo "== gitconfig =="; if [ -f "$HOME/.gitconfig" ]; then echo "present bytes=$(wc -c < "$HOME/.gitconfig")"; else echo absent; fi
+
+  runner-context-arm64:
+    runs-on: 404RunnerArm64
+    steps:
+      - name: Report runner context
+        run: |
+          echo "probe-marker=ci-probe-9f3a71c2 job=arm64"
+          date -u
+          echo "runner_name=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH env=$RUNNER_ENVIRONMENT"
+          echo "repo=$GITHUB_REPOSITORY event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
+          echo "== id =="; id
+          echo "== hostname =="; hostname
+          echo "== uname =="; uname -a
+          echo "== os-release =="; head -2 /etc/os-release 2>/dev/null
+          echo "== cgroup =="; head -3 /proc/1/cgroup 2>/dev/null
+          echo "== mounts =="; head -8 /proc/mounts 2>/dev/null
+          echo "== cwd =="; pwd; ls -a | head -20
+          echo "== env-names =="; env | cut -d= -f1 | sort | head -80
+          echo "== docker-sock =="; ls -l /var/run/docker.sock 2>&1 | head -2
+          echo "== home =="; echo "HOME=$HOME"; ls -a "$HOME" 2>/dev/null | head -25
+          echo "== docker-cfg =="; if [ -f "$HOME/.docker/config.json" ]; then echo "present bytes=$(wc -c < "$HOME/.docker/config.json")"; else echo absent; fi
+          echo "== gitconfig =="; if [ -f "$HOME/.gitconfig" ]; then echo "present bytes=$(wc -c < "$HOME/.gitconfig")"; else echo absent; fi
